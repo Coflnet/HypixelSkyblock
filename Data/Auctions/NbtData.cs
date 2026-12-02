@@ -54,6 +54,11 @@ namespace Coflnet.Sky.Core
 
         public static Dictionary<string, object> AsDictonary(NbtCompound top)
         {
+            return AsDictonary(top, new NbtListTextAllowance());
+        }
+
+        private static Dictionary<string, object> AsDictonary(NbtCompound top, NbtListTextAllowance listText)
+        {
             if(top == null)
                 return null;
             var dict = new Dictionary<string, object>();
@@ -68,7 +73,7 @@ namespace Coflnet.Sky.Core
                         dict.Add(item.Name, item.ByteArrayValue);
                         break;
                     case NbtTagType.Compound:
-                        dict.Add(item.Name, AsDictonary(top.Get<NbtCompound>(item.Name)));
+                        dict.Add(item.Name, AsDictonary(top.Get<NbtCompound>(item.Name), listText));
                         break;
                     case NbtTagType.Double:
                         dict.Add(item.Name, item.DoubleValue);
@@ -95,9 +100,11 @@ namespace Coflnet.Sky.Core
                         dict.Add(item.Name,top.Get<NbtList>(item.Name).Select<NbtTag,object>(i=> {
                             var child = i as NbtCompound;
                             if(child != null)
-                                return AsDictonary(child);
+                                return AsDictonary(child, listText);
                             if(i is NbtString s)
                                 return s.StringValue;
+                            if(i is NbtList nested)
+                                return listText.Text(nested);
                             // return default string representation
                             return i.ToString();
                         }).OrderBy(i=>i.ToString()).ToList());
@@ -119,6 +126,51 @@ namespace Coflnet.Sky.Core
         public NbtData(NbtCompound data)
         {
             SetData(data);
+        }
+    }
+
+    /// <summary>
+    /// Text of lists nested in lists. <see cref="NbtTag.ToString()"/> indents by nesting depth, so it is only used while the
+    /// estimated indented text of all nested lists of one <see cref="NbtData.AsDictonary(NbtCompound)"/> call stays within
+    /// <see cref="IndentedChars"/>, deeper or more nested lists print without indentation.
+    /// </summary>
+    internal sealed class NbtListTextAllowance
+    {
+        public const int IndentedChars = 2048;
+        private const int LineOverhead = 40;
+        private int remaining = IndentedChars;
+        private readonly int indentLength = NbtTag.DefaultIndentString.Length;
+
+        public string Text(NbtList list)
+        {
+            var cost = Estimate(list, 0, remaining);
+            if (cost >= 0)
+            {
+                remaining -= cost;
+                return list.ToString();
+            }
+            remaining = 0;
+            return list.ToString("");
+        }
+
+        /// <summary>Upper estimate of the indented text, -1 as soon as it passes the limit.</summary>
+        private int Estimate(NbtTag tag, int level, int limit)
+        {
+            var cost = 2 * level * indentLength + LineOverhead + (tag.Name?.Length ?? 0);
+            if (tag is NbtString text)
+                cost += text.Value.Length;
+            if (cost > limit)
+                return -1;
+            if (tag is not (NbtList or NbtCompound))
+                return cost;
+            foreach (var child in (IEnumerable<NbtTag>)tag)
+            {
+                var childCost = Estimate(child, level + 1, limit - cost);
+                if (childCost < 0)
+                    return -1;
+                cost += childCost;
+            }
+            return cost;
         }
     }
 }

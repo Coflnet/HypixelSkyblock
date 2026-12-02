@@ -235,9 +235,9 @@ namespace Coflnet.Sky.Core
                     SetFlattenedNbt(preFlattened);
                     return _flatenedNBT;
                 }
-                catch (Exception e)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
-                    dev.Logger.Instance.Error(e, "getting flat NBT on " + Uuid + " failed");
+                    ExpectedFailureLog.Shared.Log(ExpectedFailureLog.FlatNbt, e, () => "getting flat NBT on " + Uuid);
                     return null;
                 }
             }
@@ -249,13 +249,14 @@ namespace Coflnet.Sky.Core
 
         public void SetFlattenedNbt(List<KeyValuePair<string, object>> preFlattened)
         {
+            var allowance = new FlatTextAllowance();
             _flatenedNBT = preFlattened.GroupBy(p=>p.Key).Select(p=>p.First()).ToDictionary(d => d.Key, d =>
             {
                 if (d.Value is List<object> list)
-                    return string.Join(",", list);
+                    return allowance.Join(",", list);
                 if (d.Value is byte[] array)
                     return Convert.ToBase64String(array);
-                return d.Value.ToString();
+                return allowance.Text(d.Value);
             });
         }
 

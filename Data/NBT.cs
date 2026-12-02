@@ -70,9 +70,9 @@ namespace Coflnet.Sky.Core
                     ?.Get<NbtString>("value")?.StringValue;
 
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                Console.WriteLine($"Error in parsing {root.ToString()} {e}");
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.SkullUrl, e, () => Describe(root));
             }
             if (string.IsNullOrEmpty(base64))
                 return null;
@@ -95,11 +95,11 @@ namespace Coflnet.Sky.Core
                 }
                 catch (Exception)
                 {
-                    Console.WriteLine("Invalid base64 " + base64);
+                    ExpectedFailureLog.Shared.Log(ExpectedFailureLog.SkullUrl, () => "invalid base64 " + base64);
 
                     json = Encoding.UTF8.GetString(Convert.FromBase64String(base64.TrimEnd('=') + "=="));
                 }
-                Console.WriteLine("Skull url json" + json);
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.SkullUrl, () => "skull url json " + json);
 
                 //return null;
             }
@@ -111,6 +111,11 @@ namespace Coflnet.Sky.Core
         public static NbtCompound FillDetails(SaveAuction auction, string itemBytes, bool includeTier = false)
         {
             var raw = Convert.FromBase64String(itemBytes);
+            // inflate and validate once, outside the try below: a limit breach must propagate and
+            // must not be retried by the full-parse fallback
+            var budget = new NbtReadBudget();
+            using var payload = NbtDecompressor.Inflate(raw, NbtCompression.GZip, budget);
+            NbtStructureValidator.Validate(payload.Span, budget);
             // Fast path: stream only the subtrees FillFromTag reads (id, Count, tag.ExtraAttributes,
             // tag.display.{Name,color,Lore?}, components.*), skipping Lore(when !tier)/SkullOwner/Damage/etc.
             // ~17% faster and ~2.3x less allocation vs a full fNbt parse (verified byte-identical over 15k
@@ -121,16 +126,16 @@ namespace Coflnet.Sky.Core
             NbtCompound f = null;
             try
             {
-                f = ReadTrimmedItem(raw, includeTier);
+                f = ReadTrimmedItem(payload.Buffer, payload.Length, includeTier);
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                dev.Logger.Instance.Error(e, "lean NBT parse failed, falling back to full parse");
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.LeanParse, e, () => "falling back to full parse");
                 f = null;
             }
             if (f == null)
             {
-                var root = File(raw).RootTag;
+                var root = LoadValidated(payload).RootTag;
                 f = root?.Get<NbtList>("i")?.Get<NbtCompound>(0) ?? root;
             }
             FillFromTag(auction, f, includeTier);
@@ -141,52 +146,24 @@ namespace Coflnet.Sky.Core
         private enum LeanCtx { Item, Tag, Display, Components }
 
         /// <summary>
-        /// Inflates <paramref name="raw"/> and streams an <see cref="NbtReader"/> over it, reconstructing a
+        /// Streams an <see cref="NbtReader"/> over the validated, uncompressed <paramref name="buf"/>, reconstructing a
         /// trimmed item compound containing exactly the tags <see cref="FillFromTag"/> reads. Returns null for
         /// unusual layouts (no "i" list) so the caller can full-parse for guaranteed parity.
         /// </summary>
-        private static NbtCompound ReadTrimmedItem(byte[] raw, bool tier)
+        private static NbtCompound ReadTrimmedItem(byte[] buf, int len, bool tier)
         {
-            // inflate once into a pooled buffer, then stream over in-memory bytes: NbtReader reads byte-by-byte,
-            // so going straight through GZipStream is ~50% slower and a per-call BufferedStream kills the alloc win.
-            byte[] buf = System.Buffers.ArrayPool<byte>.Shared.Rent(16384);
-            int len = 0;
-            try
+            // NbtReader reads byte-by-byte, so it streams over in-memory bytes instead of the GZipStream (~50% faster)
+            using var dec = new MemoryStream(buf, 0, len, writable: false);
+            var r = new NbtReader(dec, true);
+            if (!r.ReadToFollowing()) return null;      // root compound (depth 1)
+            if (!r.ReadToFollowing()) return null;      // first child of root
+            if (r.TagName == "i" && r.TagType == NbtTagType.List)
             {
-                using (var ms = new MemoryStream(raw))
-                using (var gz = new GZipStream(ms, CompressionMode.Decompress))
-                {
-                    int rd;
-                    while (true)
-                    {
-                        if (len == buf.Length)
-                        {
-                            var bigger = System.Buffers.ArrayPool<byte>.Shared.Rent(buf.Length * 2);
-                            Buffer.BlockCopy(buf, 0, bigger, 0, len);
-                            System.Buffers.ArrayPool<byte>.Shared.Return(buf);
-                            buf = bigger;
-                        }
-                        rd = gz.Read(buf, len, buf.Length - len);
-                        if (rd == 0) break;
-                        len += rd;
-                    }
-                }
-                using var dec = new MemoryStream(buf, 0, len, writable: false);
-                var r = new NbtReader(dec, true);
-                if (!r.ReadToFollowing()) return null;      // root compound (depth 1)
-                if (!r.ReadToFollowing()) return null;      // first child of root
-                if (r.TagName == "i" && r.TagType == NbtTagType.List)
-                {
-                    if (!r.ReadToFollowing()) return null;  // first list element (item compound, depth 3)
-                    if (r.TagType != NbtTagType.Compound) return null;
-                    return ReadFiltered(r, LeanCtx.Item, tier);
-                }
-                return null; // unusual layout -> caller full-parses
+                if (!r.ReadToFollowing()) return null;  // first list element (item compound, depth 3)
+                if (r.TagType != NbtTagType.Compound) return null;
+                return ReadFiltered(r, LeanCtx.Item, tier);
             }
-            finally
-            {
-                System.Buffers.ArrayPool<byte>.Shared.Return(buf);
-            }
+            return null; // unusual layout -> caller full-parses
         }
 
         // reader positioned ON a compound tag; returns a filtered clone, leaves reader past the subtree.
@@ -330,10 +307,10 @@ namespace Coflnet.Sky.Core
                 {
                     auction.SetFlattenedNbt(FlattenNbtData(NbtData.AsDictonary(reducedExtra)));
                 }
-                catch (Exception e)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     // leave _flatenedNBT unset so the getter falls back to the lazy reparse path
-                    dev.Logger.Instance.Error(e, "eager NBT flatten failed, falling back to lazy");
+                    ExpectedFailureLog.Shared.Log(ExpectedFailureLog.Flatten, e, () => "eager flatten failed, falling back to lazy");
                 }
             }
         }
@@ -402,12 +379,12 @@ namespace Coflnet.Sky.Core
                     var enchantName = RenameEnchant(readname);
                     if (!Enum.TryParse<Enchantment.EnchantmentType>(enchantName, true, out Enchantment.EnchantmentType enchant))
                         if (!Enum.TryParse<Enchantment.EnchantmentType>("ultimate_" + enchantName, true, out enchant))
-                            Console.WriteLine("unkown enchant " + enchantName);
+                            ExpectedFailureLog.Shared.Log(ExpectedFailureLog.Book, () => "unknown enchant " + enchantName);
                     auction.Tag = "ENCHANTMENT_" + enchant.ToString().ToUpper() + '_' + level;
                 }
-                catch (Exception e)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
-                    Logger.Instance.Error(e, "Parsing book with nbt: " + f);
+                    ExpectedFailureLog.Shared.Log(ExpectedFailureLog.Book, e, () => "parsing book " + Describe(f));
                 }
             }
         }
@@ -641,7 +618,7 @@ namespace Coflnet.Sky.Core
                 }
                 if (IgnoreIndexing.Contains(key))
                     return null;
-                Console.WriteLine("unknown id " + JSON.Stringify(attr));
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.UnknownId, () => $"{key} of type {attr.Value?.GetType().Name}");
                 // just save it as strings
 
                 var lookupKey = GetKeyId(key);
@@ -703,13 +680,14 @@ namespace Coflnet.Sky.Core
                 return new List<KeyValuePair<string, object>>() { kv };
             });
 
+            var allowance = new FlatTextAllowance();
             try
             {
                 UnwrapList(data, "effects");
-                UnwrapSouls(data);
-                UnwarpStringArray(data, "ability_scroll");
-                UnwarpStringArray(data, "mixins");
-                UnwarpStringArray(data, "unlocked_slots");
+                UnwrapSouls(data, allowance);
+                UnwarpStringArray(data, "ability_scroll", allowance);
+                UnwarpStringArray(data, "mixins", allowance);
+                UnwarpStringArray(data, "unlocked_slots", allowance);
                 data.Remove("vinyls"); // keyed by random uuid, would create a new nbt key per vinyl
                 UnwrapJson(data, "petInfo");
                 if (data.ContainsKey("petInfo"))
@@ -800,9 +778,9 @@ namespace Coflnet.Sky.Core
                     }
                 }
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                Logger.Instance.Error(e, "Error in flattening nbt data " + JSON.Stringify(data));
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.Flatten, e, () => $"flattening nbt data with {data.Count} keys");
                 throw;
             }
 
@@ -884,18 +862,18 @@ namespace Coflnet.Sky.Core
             }
         }
 
-        private static void UnwarpStringArray(Dictionary<string, object> data, string stringArrayKey)
+        private static void UnwarpStringArray(Dictionary<string, object> data, string stringArrayKey, FlatTextAllowance allowance)
         {
             if (!data.TryGetValue(stringArrayKey, out object abilityScroll))
                 return;
             if (abilityScroll is JArray jArray)
             {
-                data[stringArrayKey] = String.Join(" ", jArray.Select(a => a.ToString()));
+                data[stringArrayKey] = String.Join(" ", jArray.Select(a => allowance.Text(a)));
             }
             else if (AsObjectList(abilityScroll) is List<object> scrollList)
             {
                 var list = scrollList
-                    .Select(o => o.ToString())
+                    .Select(o => allowance.Text(o))
                     .Select(s => s.Replace("TAG_String: ", "")
                     .Replace("\"", ""))
                     .OrderBy(a => a);
@@ -922,7 +900,7 @@ namespace Coflnet.Sky.Core
             }
         }
 
-        private static void UnwrapSouls(Dictionary<string, object> data)
+        private static void UnwrapSouls(Dictionary<string, object> data, FlatTextAllowance allowance)
         {
 
             if (!data.ContainsKey("necromancer_souls"))
@@ -935,7 +913,7 @@ namespace Coflnet.Sky.Core
                     continue;
                 foreach (var keys in kv)
                 {
-                    var soul = keys.Value.ToString();
+                    var soul = allowance.Text(keys.Value);
                     if (data.ContainsKey(soul))
                         data[soul] = Convert.ToInt32(data[soul]) + 1;
                     else
@@ -945,6 +923,9 @@ namespace Coflnet.Sky.Core
             data.Remove("necromancer_souls");
 
         }
+
+        /// <summary>Longest petInfo json that is parsed into tokens, real ones are a few hundred characters.</summary>
+        public const int MaxParsedPetInfoLength = 4096;
 
         private static void UnwrapJson(Dictionary<string, object> data, string key)
         {
@@ -956,7 +937,12 @@ namespace Coflnet.Sky.Core
                 // the type name, not json) or a json string that still needs deserializing
                 Dictionary<string, object> innterData;
                 if (content is string json)
+                {
+                    // parsed json becomes one JToken per value, long strings stay raw
+                    if (json.Length > MaxParsedPetInfoLength)
+                        return;
                     innterData = JsonConvert.DeserializeObject<Dictionary<string, object>>(json);
+                }
                 else
                     innterData = AsStringDictionary(content);
                 if (innterData == null)
@@ -966,9 +952,9 @@ namespace Coflnet.Sky.Core
                 innterData.Remove("uuid");
                 data[key] = innterData;
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                Logger.Instance.Error(e, $"Could not unwrap {JSON.Stringify(data[key])} \nwhich is:{data[key].GetType().Name} {data[key]}");
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.UnwrapJson, e, () => $"unwrapping {key} which is {data[key]?.GetType().Name}");
             }
         }
 
@@ -1135,7 +1121,7 @@ namespace Coflnet.Sky.Core
                 }
                 catch (Exception e)
                 {
-                    Logger.Instance.Error(e, $"saving new nbtKey {name}");
+                    Logger.Instance.Error(e, $"saving new nbtKey {Truncate(name)}");
                     return -1;
                 }
             }, (K, v) => v);
@@ -1186,7 +1172,7 @@ namespace Coflnet.Sky.Core
                 }
                 catch (Exception e)
                 {
-                    Logger.Instance.Error(e, $"saving new nbtValue {value} for key {key}");
+                    Logger.Instance.Error(e, $"saving new nbtValue {Truncate(value)} for key {key}");
                     return -1;
                 }
             });
@@ -1211,7 +1197,7 @@ namespace Coflnet.Sky.Core
             {
                 return reforge;
             }
-            Logger.Instance.Error($"Reforge {modifier.StringValue} not found");
+            ExpectedFailureLog.Shared.Log(ExpectedFailureLog.Reforge, () => $"reforge {modifier.StringValue} not found");
             return ItemReferences.Reforge.Unknown;
         }
 
@@ -1320,9 +1306,9 @@ namespace Coflnet.Sky.Core
                 {
                     return JsonConvert.DeserializeObject<TextLine>(value).To1_08();
                 }
-                catch (Exception e)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
-                    dev.Logger.Instance.Error(e, $"Could not parse name {value} in {rootTag}");
+                    ExpectedFailureLog.Shared.Log(ExpectedFailureLog.ItemName, e, () => $"parsing name {value} in {Describe(rootTag)}");
                     return "!unavailable";
                 }
             }
@@ -1457,6 +1443,8 @@ namespace Coflnet.Sky.Core
             }
 
             var result = new List<Enchantment>();
+            var unknown = new List<string>();
+            var unknownCount = 0;
 
             foreach (var rawName in elements.Names)
             {
@@ -1469,13 +1457,44 @@ namespace Coflnet.Sky.Core
                         continue;
                     }
                     if (!Enum.TryParse("ultimate_" + item, true, out type))
-                        Logger.Instance.Error("Did not find Enchantment " + item + " in " + extra.ToString());
+                    {
+                        unknownCount++;
+                        if (unknown.Count < MaxLoggedNames)
+                            unknown.Add(Truncate(item, 40));
+                    }
                 }
                 var level = elements.Get<NbtInt>(rawName).IntValue;
                 result.Add(new Enchantment(type, (byte)level));
             }
+            LogUnknownEnchantments(unknown, unknownCount, elements.Count);
 
             return result;
+        }
+
+        private static void LogUnknownEnchantments(List<string> firstNames, int unknownCount, int total)
+        {
+            if (unknownCount == 0)
+                return;
+            ExpectedFailureLog.Shared.Log(ExpectedFailureLog.Enchantment, () => $"did not find {unknownCount} of {total} enchantments, first: {string.Join(", ", firstNames)}");
+        }
+
+        private const int MaxLoggedNames = 5;
+        private const int MaxLoggedChars = 100;
+
+        private static string Truncate(string value, int max = MaxLoggedChars)
+        {
+            if (value == null || value.Length <= max)
+                return value;
+            return string.Concat(value.AsSpan(0, max), "...(", (value.Length - max).ToString(), " more chars)");
+        }
+
+        /// <summary>Short description of a tag for logs: name, type and entry count, never its content.</summary>
+        private static string Describe(NbtTag tag)
+        {
+            if (tag == null)
+                return "null";
+            var count = tag is NbtCompound c ? c.Count : tag is NbtList l ? l.Count : -1;
+            return $"{tag.TagType} '{Truncate(tag.Name, 40)}'{(count >= 0 ? $" with {count} entries" : "")}";
         }
 
         public static string ItemID(string input)
@@ -1535,13 +1554,12 @@ namespace Coflnet.Sky.Core
                 var compound = nbt.Get<NbtCompound>("petInfo");
                 var type = compound.Get<NbtString>("type");
                 id += $"_{type.StringValue}";
-                Console.WriteLine("Pet type extracted " + type.StringValue);
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.PetId, () => "pet type extracted " + type.StringValue);
                 return id;
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                var base64 = Convert.ToBase64String(Bytes(nbt));
-                Logger.Instance.Error(e, $"Could not get itemId from nbt {nbt?.ToString()}\n{base64}");
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.PetId, e, () => $"could not get itemId from nbt {Describe(nbt)} id {id}");
                 return "PET_unkown";
             }
         }
@@ -1550,7 +1568,6 @@ namespace Coflnet.Sky.Core
         {
             var f = File(Convert.FromBase64String(input));
 
-            var a = f.ToString();
             return Extra(f.RootTag);
         }
 
@@ -1617,14 +1634,41 @@ namespace Coflnet.Sky.Core
             return File(Convert.FromBase64String(input)).ToString();
         }
 
+        /// <summary>
+        /// Decodes NBT with the per-payload limits of <see cref="NbtReadBudget"/>.
+        /// Throws <see cref="CoflnetException"/> (nbt_too_large, invalid_nbt) for payloads that exceed them or are malformed.
+        /// </summary>
         public static NbtFile File(byte[] input, NbtCompression compression = NbtCompression.GZip)
         {
-            var f = new NbtFile();
-            if (input != null)
-            {
-                f.LoadFromBuffer(input, 0, input.Length, compression);
-            }
+            return File(input, new NbtReadBudget(), compression);
+        }
 
+        /// <summary>Decodes NBT and charges it to <paramref name="budget"/>, which can be shared across several decodes.</summary>
+        public static NbtFile File(byte[] input, NbtReadBudget budget, NbtCompression compression = NbtCompression.GZip)
+        {
+            ArgumentNullException.ThrowIfNull(budget);
+            if (input == null)
+                return new NbtFile();
+            using var payload = NbtDecompressor.Inflate(input, compression, budget);
+            NbtStructureValidator.Validate(payload.Span, budget);
+            return LoadValidated(payload);
+        }
+
+        private static NbtFile LoadValidated(NbtPayload payload)
+        {
+            var buffer = payload.Buffer;
+            var length = payload.Length;
+            var f = new NbtFile();
+            try
+            {
+                f.LoadFromBuffer(buffer, 0, length, NbtCompression.None);
+            }
+            catch (Exception e) when (e is ArgumentException or NbtFormatException or EndOfStreamException)
+            {
+                // fNbt rejects what the structure check cannot see, e.g. duplicate keys in a compound
+                ExpectedFailureLog.Shared.Log(ExpectedFailureLog.LeanParse, e, () => "fNbt rejected validated nbt");
+                throw NbtReadBudget.Invalid();
+            }
             return f;
         }
 
