@@ -208,6 +208,7 @@ namespace Coflnet.Sky.Core
             knowledgeable,
             tangled,
             slippery,
+            marshy,
         }
 
 

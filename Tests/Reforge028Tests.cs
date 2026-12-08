@@ -1,5 +1,8 @@
 using System;
+using System.Linq;
 using Coflnet.Sky.Core;
+using fNbt;
+using fNbt.Tags;
 using NUnit.Framework;
 
 namespace Tests;
@@ -13,6 +16,7 @@ public class Reforge028Tests
     [TestCase("knowledgeable", "WATERMENS_ENCYCLOPEDIA", 100_000)]
     [TestCase("tangled", "GORDIAN_KNOT", 100_000)]
     [TestCase("slippery", "BLADE_OIL", 100_000)]
+    [TestCase("marshy", "MARSHROOM", 25_000)]
     public void NewReforgeMapsToStoneAndFlatCost(string modifier, string stone, int cost)
     {
         Assert.That(Enum.TryParse<ItemReferences.Reforge>(modifier, true, out var reforge), Is.True);
@@ -33,5 +37,33 @@ public class Reforge028Tests
     {
         Assert.That((int)ItemReferences.Reforge.majestic, Is.EqualTo((int)ItemReferences.Reforge.sticky + 1));
         Assert.That((int)ItemReferences.Reforge.oxidizing, Is.EqualTo((int)ItemReferences.Reforge.majestic + 1));
+    }
+
+    private static NbtCompound ItemWithExtra(params NbtTag[] extraTags)
+    {
+        var extra = new NbtCompound("ExtraAttributes");
+        foreach (var tag in extraTags)
+            extra.Add(tag);
+        return new NbtCompound("root") { new NbtCompound("tag") { extra } };
+    }
+
+    [Test]
+    public void MarshyModifierParsesToReforge()
+    {
+        var item = ItemWithExtra(new NbtString("modifier", "marshy"));
+        Assert.That(NBT.GetReforge(item), Is.EqualTo(ItemReferences.Reforge.marshy));
+    }
+
+    [Test]
+    public void LootingNewAndButcherEnchantsAreKnown()
+    {
+        var item = ItemWithExtra(new NbtCompound("enchantments")
+        {
+            new NbtInt("looting_new", 5),
+            new NbtInt("butcher", 6),
+        });
+        var enchants = NBT.Enchantments(item);
+        Assert.That(enchants.Select(e => e.Type), Is.EquivalentTo(
+            new[] { Enchantment.EnchantmentType.looting_new, Enchantment.EnchantmentType.butcher }));
     }
 }

@@ -226,6 +226,7 @@ public class PropertyMapper
             (ItemReferences.Reforge.knowledgeable, "WATERMENS_ENCYCLOPEDIA", 100_000),
             (ItemReferences.Reforge.tangled, "GORDIAN_KNOT", 100_000),
             (ItemReferences.Reforge.slippery, "BLADE_OIL", 100_000),
+            (ItemReferences.Reforge.marshy, "MARSHROOM", 25_000),
         };
         return flatCosts.ToDictionary(r => r.reforge,
             r => (Enum.GetValues<Tier>().Distinct().ToDictionary(t => t, _ => r.cost), r.tag));
