@@ -66,4 +66,16 @@ public class Reforge028Tests
         Assert.That(enchants.Select(e => e.Type), Is.EquivalentTo(
             new[] { Enchantment.EnchantmentType.looting_new, Enchantment.EnchantmentType.butcher }));
     }
+
+    /// <summary>
+    /// pristine and prismatic share the value 103, so ToString picks one of them depending on the
+    /// enum's size: appending butcher switched it from prismatic to pristine. Bazaar and auction tags
+    /// are built from ToString, and Hypixel's id is ENCHANTMENT_PRISTINE_*; an append that flips
+    /// it back must fail here.
+    /// </summary>
+    [Test]
+    public void PrismaticAliasPrintsAsTheBazaarName()
+    {
+        Assert.That(Enchantment.EnchantmentType.prismatic.ToString(), Is.EqualTo("pristine"));
+    }
 }
