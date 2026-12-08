@@ -201,6 +201,13 @@ namespace Coflnet.Sky.Core
             thorny,
             sticky,
             majestic,
+            oxidizing,
+            lively,
+            slimy,
+            polished,
+            knowledgeable,
+            tangled,
+            slippery,
         }
 
 

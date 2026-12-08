@@ -182,7 +182,8 @@ namespace Coflnet.Sky.Core
             magmarizer,
             petalfall,
             karma,
-            looting_new
+            looting_new,
+            butcher
         }
 
         [System.ComponentModel.DataAnnotations.Key]

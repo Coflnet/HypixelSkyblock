@@ -209,7 +209,27 @@ public class PropertyMapper
         return (cost.Item1, cost.Item2);
     }
 
-    public Dictionary<ItemReferences.Reforge, (Dictionary<Tier, int>, string itemTag)> NeuReforgeLookup = new();
+    /// <summary>
+    /// Stones added in SkyBlock 0.28 with a flat apply cost (same for every rarity, source: wiki infobox).
+    /// Overwritten by <see cref="LoadNeuConstants"/> once the NEU repo contains them.
+    /// </summary>
+    public Dictionary<ItemReferences.Reforge, (Dictionary<Tier, int>, string itemTag)> NeuReforgeLookup = CreateFlatCostReforges();
+
+    private static Dictionary<ItemReferences.Reforge, (Dictionary<Tier, int>, string itemTag)> CreateFlatCostReforges()
+    {
+        var flatCosts = new (ItemReferences.Reforge reforge, string tag, int cost)[]
+        {
+            (ItemReferences.Reforge.oxidizing, "OXIDIZING_SUBSTANCE", 25_000),
+            (ItemReferences.Reforge.lively, "LIVING_ALLOY", 25_000),
+            (ItemReferences.Reforge.slimy, "SLIMERALD", 25_000),
+            (ItemReferences.Reforge.polished, "CROSSGUARD_POLISH", 100_000),
+            (ItemReferences.Reforge.knowledgeable, "WATERMENS_ENCYCLOPEDIA", 100_000),
+            (ItemReferences.Reforge.tangled, "GORDIAN_KNOT", 100_000),
+            (ItemReferences.Reforge.slippery, "BLADE_OIL", 100_000),
+        };
+        return flatCosts.ToDictionary(r => r.reforge,
+            r => (Enum.GetValues<Tier>().Distinct().ToDictionary(t => t, _ => r.cost), r.tag));
+    }
 
     public async System.Threading.Tasks.Task LoadNeuConstants()
     {
