@@ -106,7 +106,7 @@ public class PropertyMapper
         if (singleItem.previousLevel == UseCount)
         {
             int.TryParse(baseValue, out var baseCount);
-            if (int.TryParse(value, out var count) && count - baseCount > 1)
+            if (int.TryParse(value, out var count) && count - baseCount > 0)
             {
                 ingredients = new(Enumerable.Repeat(singleItem.needed, count - baseCount).SelectMany(x => x));
                 return true;
