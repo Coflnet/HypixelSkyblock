@@ -1,5 +1,6 @@
 using System;
 using Confluent.Kafka;
+using MessagePack;
 
 namespace Coflnet.Sky.Core
 {
@@ -28,9 +29,15 @@ namespace Coflnet.Sky.Core
 
     public class MsgPackDeserializer<T> : IDeserializer<T>
     {
+        // Compressed readers also accept the uncompressed snapshots retained in Kafka.
+        private static readonly MessagePackSerializerOptions BazaarOptions = typeof(T) == typeof(dev.BazaarPull)
+            ? MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray)
+                .WithSecurity(MessagePackSecurity.UntrustedData.WithMaximumDecompressedSize(4 * 1024 * 1024))
+            : null;
+
         public T Deserialize(ReadOnlySpan<byte> data, bool isNull, SerializationContext context)
         {
-            return MessagePack.MessagePackSerializer.Deserialize<T>(data.ToArray());
+            return MessagePackSerializer.Deserialize<T>(data.ToArray(), BazaarOptions);
         }
     }
 
