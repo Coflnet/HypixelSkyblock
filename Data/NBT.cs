@@ -1463,7 +1463,7 @@ namespace Coflnet.Sky.Core
                             unknown.Add(Truncate(item, 40));
                     }
                 }
-                var level = elements.Get<NbtInt>(rawName).IntValue;
+                var level = elements[rawName].IntValue;
                 result.Add(new Enchantment(type, (byte)level));
             }
             LogUnknownEnchantments(unknown, unknownCount, elements.Count);
@@ -1528,7 +1528,7 @@ namespace Coflnet.Sky.Core
             else if (id?.EndsWith("RUNE") ?? false)
             {
                 var tag = nbt.Get<NbtCompound>("runes");
-                var runeType = tag?.Tags?.First().Name;
+                var runeType = tag?.Tags?.FirstOrDefault()?.Name;
                 id += $"_{runeType}";
             }
             else if (id == "ABICASE")
