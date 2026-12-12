@@ -47,6 +47,9 @@ public class FakeConsumer : DispatchProxy
             case "Commit" when args.Length == 1 && args[0] is IEnumerable<TopicPartitionOffset> offsets:
                 Events.Enqueue($"{Name} commit " + string.Join(",", offsets.Select(o => $"{o.Partition.Value}:{o.Offset.Value}")));
                 return null;
+            case "Seek":
+                Events.Enqueue($"{Name} seek");
+                return null;
             case "Subscribe":
                 OnSubscribe?.Invoke();
                 return null;

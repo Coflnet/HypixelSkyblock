@@ -307,7 +307,7 @@ public class KafkaRenewalTests
                     return handoff;
                 };
             return Task.Run(() => Coflnet.Sky.Kafka.KafkaConsumer.ConsumePartitionedParallelBatchThread(new ConsumerConfig(), new[] { "renewal-test" },
-                action, 500, _ => Interlocked.Increment(ref Revocations), null, Create, renewal, Stop.Token));
+                (partition, batch, _) => action(partition, batch), 500, _ => Interlocked.Increment(ref Revocations), null, Create, renewal, Stop.Token));
         }
 
         public static IConsumer<Ignore, string> Subscribed(IConsumer<Ignore, string> consumer)
@@ -321,6 +321,38 @@ public class KafkaRenewalTests
     {
         using var deadline = new CancellationTokenSource(Wait);
         while (!condition()) await Task.Delay(5, deadline.Token);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ReassignedPartitionIgnoresTheRevokedBatch(bool fail)
+    {
+        var run = new PartitionedRun();
+        var fake = run.Add("reassigned", 10);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.OnConsume = () =>
+        {
+            if (!started.Task.IsCompleted) return;
+            fake.OnConsume = null;
+            fake.OnClose();
+            fake.OnSubscribe();
+            fake.Records.Enqueue(FakeConsumer.Record(20));
+        };
+        var consuming = Task.Run(() => KafkaConsumer.ConsumePartitionedParallelBatchThread<string>(
+            new ConsumerConfig(), ["renewal-test"], async (_, batch, revoked) =>
+            {
+                if (batch.Single() != "10") return;
+                started.SetResult();
+                var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var registration = revoked.Register(() => canceled.TrySetResult());
+                await canceled.Task.WaitAsync(Wait);
+                if (fail) revoked.ThrowIfCancellationRequested();
+            }, 1, null, null, run.Create, null, run.Stop.Token));
+        await Until(() => run.Events.Contains("reassigned commit 0:21"));
+        run.Stop.Cancel();
+        await consuming.WaitAsync(Wait);
+        Assert.That(run.Events, Does.Not.Contain("reassigned commit 0:11"));
+        Assert.That(run.Events, Does.Not.Contain("reassigned seek"));
     }
 
     [Test]

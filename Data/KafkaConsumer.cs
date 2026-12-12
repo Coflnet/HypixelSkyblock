@@ -183,6 +183,19 @@ namespace Coflnet.Sky.Kafka
                                                 IDeserializer<T> deserializer = null,
                                                 Action<IEnumerable<TopicPartition>> partitionsRevoked = null,
                                                 TimeSpan? partitionStallTimeout = null)
+            => ConsumePartitionedParallelBatch<T>(config, topics, (partition, batch, _) => action(partition, batch),
+                cancellationToken, maxChunkSizePerPartition, deserializer, partitionsRevoked, partitionStallTimeout);
+
+        /// <summary>Passes the batch a token canceled when its partition is revoked, even if it is quickly reassigned.</summary>
+        public static Task ConsumePartitionedParallelBatch<T>(
+                                                ConsumerConfig config,
+                                                string[] topics,
+                                                Func<TopicPartition, IEnumerable<T>, CancellationToken, Task> action,
+                                                CancellationToken cancellationToken,
+                                                int maxChunkSizePerPartition = 500,
+                                                IDeserializer<T> deserializer = null,
+                                                Action<IEnumerable<TopicPartition>> partitionsRevoked = null,
+                                                TimeSpan? partitionStallTimeout = null)
         {
             if (maxChunkSizePerPartition < 1)
                 throw new ArgumentOutOfRangeException(nameof(maxChunkSizePerPartition));
@@ -207,7 +220,7 @@ namespace Coflnet.Sky.Kafka
         internal static void ConsumePartitionedParallelBatchThread<T>(
                                                 ConsumerConfig config,
                                                 string[] topics,
-                                                Func<TopicPartition, IEnumerable<T>, Task> action,
+                                                Func<TopicPartition, IEnumerable<T>, CancellationToken, Task> action,
                                                 int maxChunkSizePerPartition,
                                                 Action<IEnumerable<TopicPartition>> partitionsRevoked,
                                                 TimeSpan? partitionStallTimeout,
@@ -216,7 +229,7 @@ namespace Coflnet.Sky.Kafka
                                                 CancellationToken cancellationToken)
         {
             var pending = new Dictionary<TopicPartition, Queue<ConsumeResult<Ignore, T>>>();
-            var inFlight = new Dictionary<TopicPartition, (Task Task, List<ConsumeResult<Ignore, T>> Batch)>();
+            var inFlight = new Dictionary<TopicPartition, (Task Task, List<ConsumeResult<Ignore, T>> Batch, CancellationTokenSource Revoked)>();
             var partitionProgress = new Dictionary<TopicPartition, (Offset Offset, DateTime At)>();
             // offsets of fully processed batches whose commit has not succeeded yet (transient
             // broker errors like "Not coordinator"); retried instead of dropped
@@ -248,6 +261,8 @@ namespace Coflnet.Sky.Kafka
                 foreach (var partition in removed)
                 {
                     pending.Remove(partition);
+                    if (inFlight.TryGetValue(partition, out var work))
+                        work.Revoked.Cancel();
                     partitionProgress.Remove(partition);
                     pendingCommits.Remove(partition);
                     partitionLag.RemoveLabelled(partition.Partition.Value.ToString());
@@ -362,9 +377,10 @@ namespace Coflnet.Sky.Kafka
                     var partitionBatch = new List<ConsumeResult<Ignore, T>>(Math.Min(queue.Count, maxChunkSizePerPartition));
                     while (partitionBatch.Count < maxChunkSizePerPartition && queue.TryDequeue(out var message))
                         partitionBatch.Add(message);
+                    var revoked = new CancellationTokenSource();
                     inFlight[partition] = (
-                        Task.Run(() => action(partition, partitionBatch.Select(message => message.Message.Value))),
-                        partitionBatch);
+                        Task.Run(() => action(partition, partitionBatch.Select(message => message.Message.Value), revoked.Token)),
+                        partitionBatch, revoked);
                     return;
                 }
                 pending.Remove(partition);
@@ -432,6 +448,14 @@ namespace Coflnet.Sky.Kafka
                 {
                     var partition = completed.Key;
                     inFlight.Remove(partition);
+                    using var revoked = completed.Value.Revoked;
+                    if (revoked.IsCancellationRequested)
+                    {
+                        // This batch belongs to the old assignment. Neither seek nor commit its offsets.
+                        _ = completed.Value.Task.Exception;
+                        DispatchOrResume(partition);
+                        continue;
+                    }
                     try
                     {
                         completed.Value.Task.GetAwaiter().GetResult();
@@ -570,6 +594,8 @@ namespace Coflnet.Sky.Kafka
                 }
                 finally
                 {
+                    foreach (var work in inFlight.Values)
+                        work.Revoked.Cancel();
                     consumer?.Dispose();
                     DisposeRenewal(renewal);
                 }
