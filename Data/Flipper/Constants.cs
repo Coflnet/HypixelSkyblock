@@ -278,6 +278,7 @@ namespace Coflnet.Sky.Core
         public static readonly ImmutableDictionary<Enchantment.EnchantmentType, int> MaxEnchantmentTableLevel = new Dictionary<Enchantment.EnchantmentType, int>()
         {
             { Enchantment.EnchantmentType.sharpness, 5 },
+            { Enchantment.EnchantmentType.butcher, 5 }, // https://hypixelskyblock.minecraft.wiki/w/Butcher
             { Enchantment.EnchantmentType.smite, 5 },
             { Enchantment.EnchantmentType.bane_of_arthropods, 5 },
             { Enchantment.EnchantmentType.looting, 3 },

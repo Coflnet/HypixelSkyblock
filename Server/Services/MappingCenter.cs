@@ -131,14 +131,9 @@ public class MappingCenter
                 columns.Add(($"!ench{e.Type}:{e.Level}", item));
                 continue;
             }
-            var key = $"ENCHANTMENT_{e.Type}_{e.Level}".ToUpper();
-            var sum = await GetPriceForItemOn(key, date);
-            await GetPriceForItemOn($"GOLDEN_BOUNTY".ToUpper(), date);
-            await GetPriceForItemOn($"SIL_EX".ToUpper(), date);
-            Console.WriteLine($"Enchantment value for {e.Type} {e.Level} was {item} vs {sum} from {key}");
+            await PreloadEnchantPrices(e, date);
             var value = Mapper.EnchantValue(e, auction.FlatenedNBT, cachedPrices.GetValueOrDefault(date, new()), auction.Tag);
             columns.Add(($"!ench{e.Type}:{e.Level}", value));
-            continue;
         }
         var reforgeCost = Mapper.GetReforgeCost(auction.Reforge);
         var coinValue = await GetPriceForItemOn(reforgeCost.Item1, date);
@@ -148,6 +143,18 @@ public class MappingCenter
             columns.Add((item, await GetPriceForItemOn(item, date)));
         }
         return columns;
+    }
+
+    private async Task PreloadEnchantPrices(Enchantment enchant, DateTime date)
+    {
+        var prefix = PropertyMapper.EnchantBookPrefix(enchant.Type);
+        await GetPriceForItemOn(prefix + enchant.Level, date);
+        while (PropertyMapper.EnchantUpgradeItem(enchant) is string upgrade)
+        {
+            await GetPriceForItemOn(upgrade, date);
+            enchant = new Enchantment(enchant.Type, (byte)(enchant.Level - 1));
+            await GetPriceForItemOn(prefix + enchant.Level, date);
+        }
     }
 
     public async Task SetIngredientsFor(string itemTag, List<string> ingredients)

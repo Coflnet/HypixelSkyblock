@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Enchant = Coflnet.Sky.Core.Enchantment.EnchantmentType;
 
 namespace Coflnet.Sky.Core;
 /// <summary>
@@ -313,42 +314,60 @@ public class PropertyMapper
         return AttribDefinitions.TryGetValue((String.Empty, attr), out def);
     }
 
+    /// <summary>Returns the item needed to reach this enchantment level from the previous level, or null if unmapped.</summary>
+    public static string EnchantUpgradeItem(Enchantment enchant) => (enchant.Type, enchant.Level) switch
+    {
+        (Enchant.efficiency, >= 6 and <= 10) => "SIL_EX", // https://hypixelskyblock.minecraft.wiki/w/Silex
+        (Enchant.critical, 7) => "POINTY_EYE", // https://hypixelskyblock.minecraft.wiki/w/Pointy_Eye
+        (Enchant.smite, 7) => "SEVERED_HAND", // https://hypixelskyblock.minecraft.wiki/w/Severed_Hand
+        (Enchant.bane_of_arthropods, 7) => "ENSNARED_SNAIL", // https://hypixelskyblock.minecraft.wiki/w/Ensnared_Snail
+        (Enchant.butcher, 7) => "NATURE_SPIRIT", // https://hypixelskyblock.minecraft.wiki/w/Nature_Spirit
+        (Enchant.ender_slayer, 7) => "ENDSTONE_IDOL", // https://hypixelskyblock.minecraft.wiki/w/End_Stone_Idol
+        (Enchant.venomous, 7) => "FATEFUL_STINGER", // https://hypixelskyblock.minecraft.wiki/w/Fateful_Stinger
+        (Enchant.scavenger, 6) => "GOLDEN_BOUNTY", // https://hypixelskyblock.minecraft.wiki/w/Golden_Bounty
+        (Enchant.pesterminator, 6) => "PESTHUNTING_GUIDE", // https://hypixelskyblock.minecraft.wiki/w/A_Beginner%27s_Guide_to_Pesthunting
+        (Enchant.luck_of_the_sea, 7) => "GOLD_BOTTLE_CAP", // https://hypixelskyblock.minecraft.wiki/w/Gold_Bottle_Cap
+        (Enchant.piscary, 7) => "TROUBLED_BUBBLE", // https://hypixelskyblock.minecraft.wiki/w/Troubled_Bubble
+        (Enchant.frail, 7) => "SEVERED_PINCER", // https://hypixelskyblock.minecraft.wiki/w/Severed_Pincer
+        (Enchant.spiked_hook, 7) => "OCTOPUS_TENDRIL", // https://hypixelskyblock.minecraft.wiki/w/Octopus_Tendril
+        (Enchant.charm, 6) => "CHAIN_END_TIMES", // https://hypixelskyblock.minecraft.wiki/w/Chain_of_the_End_Times
+        (Enchant.thorns, 4) => "PRICKLY_CREEPER", // https://hypixelskyblock.minecraft.wiki/w/Prickly_Creeper
+        (Enchant.scuba, 6) => "VIBRANT_CORAL", // https://hypixelskyblock.minecraft.wiki/w/Vibrant_Coral
+        (Enchant.forest_pledge, 6) => "WATER_HYACINTH", // https://hypixelskyblock.minecraft.wiki/w/Water_Hyacinth
+        (Enchant.stealth, 6) => "DISTANT_ECHO", // https://hypixelskyblock.minecraft.wiki/w/Distant_Echo
+        (Enchant.karma, 6) => "FORESTS_FAVOR", // https://hypixelskyblock.minecraft.wiki/w/Forest%27s_Favor
+        // https://hypixelskyblock.minecraft.wiki/w/Turbo-Crop
+        (_, 6) when enchant.Type.ToString().StartsWith("turbo_", StringComparison.Ordinal) => "TURBO_GOURD",
+        (_, 7) when enchant.Type.ToString().StartsWith("turbo_", StringComparison.Ordinal) => "ENCHANTED_TURBO_GOURD",
+        _ => null
+    };
+
+    internal static string EnchantBookPrefix(Enchant type) => type == Enchant.ultimate_duplex
+        ? "ENCHANTMENT_ULTIMATE_REITERATE_"
+        : $"ENCHANTMENT_{type.ToString().ToUpperInvariant()}_";
+
     public long EnchantValue(Enchantment enchant, Dictionary<string, string> flatNbt, Dictionary<string, double> bazaarPrices, string itemTag)
     {
-        var key = $"ENCHANTMENT_{enchant.Type.ToString().ToUpper()}_{enchant.Level}";
-        var lvl1Key = $"ENCHANTMENT_{enchant.Type.ToString().ToUpper()}_1";
-        if (enchant.Type == Enchantment.EnchantmentType.ultimate_duplex)
-        {
-            key = $"ENCHANTMENT_ULTIMATE_REITERATE_{enchant.Level}".ToUpper();
-            lvl1Key = $"ENCHANTMENT_ULTIMATE_REITERATE_1";
-        }
+        var prefix = EnchantBookPrefix(enchant.Type);
+        var key = prefix + enchant.Level;
+        var lvl1Key = prefix + "1";
         if (bazaarPrices.TryGetValue(key, out var matchingPrice) && matchingPrice > 0 && matchingPrice < 500_000_000
             && (!bazaarPrices.TryGetValue(lvl1Key, out var lvl1Price) || lvl1Price <= matchingPrice)
         )
             return (long)matchingPrice;
-        else if (enchant.Type == Enchantment.EnchantmentType.efficiency && enchant.Level >= 6)
+        if (EnchantUpgradeItem(enchant) is string endcap)
         {
-            var singleLevelPrice = bazaarPrices.GetValueOrDefault("SIL_EX", 8_000_000);
-            // adding to stonk would only need 4 levels
-            return (long)(singleLevelPrice * (enchant.Level - 5));
-        }
-        else if (enchant.Type == Enchantment.EnchantmentType.scavenger && enchant.Level == 6)
-        {
-            return (long)bazaarPrices.GetValueOrDefault("GOLDEN_BOUNTY", 1_000_000);
-        }
-        else if (enchant.Type == Enchantment.EnchantmentType.venomous && enchant.Level == 7)
-        {
-            return (long)bazaarPrices.GetValueOrDefault("FATEFUL_STINGER", 5_000_000) +
-                (long)bazaarPrices.GetValueOrDefault("ENCHANTMENT_VENOMOUS_6", 2_000_000);
-        }
-        else if (enchant.Type == Enchantment.EnchantmentType.ender_slayer && enchant.Level == 7)
-        {
-            return (long)bazaarPrices.GetValueOrDefault("ENDER_SLAYER_6", 1_000_000)
-                + (long)bazaarPrices.GetValueOrDefault("ENDSTONE_IDOL", 50_000_000);
+            var price = bazaarPrices.GetValueOrDefault(endcap);
+            if (!(price is > 0 and < 500_000_000))
+                return -1;
+            var previous = new Enchantment(enchant.Type, (byte)(enchant.Level - 1));
+            // Count the upgrade alone when the previous book has no known price.
+            var book = EnchantValue(previous, flatNbt, bazaarPrices, itemTag);
+            return (long)price + Math.Max(0, book);
         }
         else
         {
-            var lvl5Key = $"ENCHANTMENT_{enchant.Type.ToString().ToUpper()}_5";
+            var lvl5Key = prefix + "5";
             if (enchant.Level > 7 && bazaarPrices.TryGetValue(lvl5Key, out var lvl5Price) && lvl5Price > 0)
             {
                 // try to scale from lvl 5
