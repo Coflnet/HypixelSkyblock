@@ -134,7 +134,8 @@ namespace Coflnet.Sky.Core
                     TagLookup[tag] = id;
                 return id;
             }
-            catch (Exception e)
+            // for other texts the query below can only fail, the caller gets the not found or service error instead
+            catch (Exception e) when (IsComparableToTagColumn(tag))
             {
                 // fall back to the db
                 Logger.Instance.Error(e, "loading itemid from service for " + tag);
@@ -145,6 +146,11 @@ namespace Coflnet.Sky.Core
                 return id;
             }
         }
+
+        /// <summary>
+        /// The tag column is latin1, MySQL rejects comparing it with characters outside of that ("Illegal mix of collations")
+        /// </summary>
+        private static bool IsComparableToTagColumn(string tag) => tag.All(c => c <= '\u00FF');
 
         public IEnumerable<string> AllItemNames()
         {
