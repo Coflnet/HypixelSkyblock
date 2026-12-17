@@ -54,6 +54,23 @@ public class Reforge028Tests
         Assert.That(NBT.GetReforge(item), Is.EqualTo(ItemReferences.Reforge.marshy));
     }
 
+    [TestCase(1), TestCase(2), TestCase(3), TestCase(4), TestCase(5), TestCase(6), TestCase(7)]
+    public void LootingBookUsesCurrentProductId(int level)
+    {
+        var name = $"Looting {Roman.To(level)}";
+        var book = new NbtCompound
+        {
+            new NbtString("id", "minecraft:enchanted_book"),
+            new NbtCompound("tag") { new NbtCompound("display") { new NbtString("Name", name) } }
+        };
+        var auction = new SaveAuction();
+        NBT.FillFromTag(auction, book, true);
+        Assert.That(auction.Tag, Is.EqualTo($"ENCHANTMENT_LOOTING_NEW_{level}"));
+        Assert.That(NBT.GetEnchantTagCandidate(name), Is.EqualTo(auction.Tag));
+        Assert.That(NBT.GetEnchantTagCandidate($"looting {level}"), Is.EqualTo(auction.Tag));
+        Assert.That(NBT.GetEnchantmentDisplayName("LOOTING_NEW"), Is.EqualTo("Looting"));
+    }
+
     [Test]
     public void LootingNewAndButcherEnchantsAreKnown()
     {

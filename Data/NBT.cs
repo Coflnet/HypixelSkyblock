@@ -1396,6 +1396,7 @@ namespace Coflnet.Sky.Core
         {
             { "pyroclasm", "magmarizer" },
             { "Drain", "syphon" },
+            { "Looting", "looting_new" },
             { "Woodsplitter", "arcane" },
             { "Gravity", "dragon_hunter" },
             { "Dragon_Tracer", "aiming" },
@@ -1417,6 +1418,26 @@ namespace Coflnet.Sky.Core
         /// </summary>
         public static string RenameEnchant(string key)
             => RenamedEnchants.TryGetValue(key, out var mapped) ? mapped : key;
+
+        // A stored "looting" key identifies the legacy enchantment, unlike the menu label "Looting".
+        public static string RenameNbtEnchant(string key) => key == "looting" ? key : RenameEnchant(key);
+
+        [GeneratedRegex(@"^(.+?)\s+([IVXLC]+|[0-9]{1,2})$")]
+        private static partial Regex EnchantNameAndLevel();
+
+        /// <summary>Build a candidate product ID for an item search, subject to a catalog match.</summary>
+        public static string GetEnchantTagCandidate(string term)
+        {
+            var match = EnchantNameAndLevel().Match(term?.Trim().ToUpperInvariant() ?? "");
+            if (!match.Success)
+                return null;
+            var suffix = match.Groups[2].Value;
+            var level = Roman.From(suffix);
+            if (level <= 0 || (!char.IsDigit(suffix[0]) && Roman.To(level) != suffix))
+                return null;
+            var name = string.Join("_", match.Groups[1].Value.Split(new[] { ' ', '-' }, StringSplitOptions.RemoveEmptyEntries));
+            return name.Length == 0 ? null : $"ENCHANTMENT_{RenameEnchant(name).ToUpperInvariant()}_{level}";
+        }
 
         /// <summary>
         /// Returns the display name for an internal enchantment key, applying current renames.
@@ -1448,7 +1469,7 @@ namespace Coflnet.Sky.Core
 
             foreach (var rawName in elements.Names)
             {
-                var item = RenameEnchant(rawName);
+                var item = RenameNbtEnchant(rawName);
                 if (!Enum.TryParse(item, true, out Enchantment.EnchantmentType type))
                 {
                     if (Constants.AttributeKeys.Contains(item))
