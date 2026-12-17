@@ -5,6 +5,7 @@ using System.Linq;
 using dev;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Coflnet.Sky.Core
@@ -113,6 +114,9 @@ namespace Coflnet.Sky.Core
         {
             if (string.IsNullOrEmpty(tag))
                 return 0;
+            // item tags are always ASCII, MySQL rejects comparing the latin1 column with other characters
+            if (!Ascii.IsValid(tag))
+                return forceGet ? throw new CoflnetException("item_not_found", $"could not find the item with the tag `{tag}`") : 0;
             if (TagLookup == null || TagLookup.Count == 0)
                 LoadLookup().GetAwaiter().GetResult();
             if (tag.StartsWith("RUNE_") && TagLookup.ContainsKey("UNIQUE_" + tag))
