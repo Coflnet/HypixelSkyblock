@@ -38,22 +38,60 @@ public class ItemDetailsTagLookupTests
         HypixelContext.ConnectionFactory = originalFactory;
     }
 
-    [TestCase(NonLatin1Tag)]
-    [TestCase("HYPERION§")]
-    public void NonAsciiTagThrowsNotFoundWithoutAnyLookup(string tag)
+    [Test]
+    public void NonLatin1TagUnknownToTheServiceThrowsNotFoundWithoutDatabase()
     {
-        var error = Assert.Throws<CoflnetException>(() => details.GetItemIdForTag(tag));
+        details.TagLookup["OTHER"] = 1;
+
+        var error = Assert.Throws<CoflnetException>(() => details.GetItemIdForTag(NonLatin1Tag));
 
         Assert.That(error.Slug, Is.EqualTo("item_not_found"));
-        AssertNoLookup();
+        AssertOnlyServiceAsked(NonLatin1Tag);
     }
 
-    [TestCase(NonLatin1Tag)]
-    [TestCase("HYPERION§")]
-    public void NonAsciiTagReturnsZeroWithoutAnyLookupWhenNotForced(string tag)
+    [Test]
+    public void NonLatin1TagUnknownToTheServiceReturnsZeroWithoutDatabaseWhenNotForced()
     {
-        Assert.That(details.GetItemIdForTag(tag, false), Is.Zero);
-        AssertNoLookup();
+        details.TagLookup["OTHER"] = 1;
+
+        Assert.That(details.GetItemIdForTag(NonLatin1Tag, false), Is.Zero);
+        AssertOnlyServiceAsked(NonLatin1Tag);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void NonLatin1TagKeepsTheServiceErrorWithoutDatabase(bool forceGet)
+    {
+        details.TagLookup["OTHER"] = 1;
+        api.Search = () => Task.FromException<int>(new TimeoutException());
+
+        var error = Assert.Catch(() => details.GetItemIdForTag(NonLatin1Tag, forceGet));
+
+        Assert.That(error.GetBaseException(), Is.TypeOf<TimeoutException>());
+        AssertOnlyServiceAsked(NonLatin1Tag);
+    }
+
+    [TestCase("HYPERION")]
+    [TestCase("Jalapeño Book")]
+    [TestCase("Hyperion ✪✪✪✪✪➋")]
+    public void TextIsResolvedByTheItemsService(string text)
+    {
+        details.TagLookup["OTHER"] = 1;
+        api.Search = () => Task.FromResult(42);
+
+        Assert.That(details.GetItemIdForTag(text), Is.EqualTo(42));
+        AssertOnlyServiceAsked(text);
+    }
+
+    [TestCase("HYPERION")]
+    [TestCase("Jalapeño Book")]
+    [TestCase("HYPERION§")]
+    public void Latin1TextUnknownToTheServiceStillUsesTheDatabase(string text)
+    {
+        details.TagLookup["OTHER"] = 1;
+
+        Assert.Throws<InvalidOperationException>(() => details.GetItemIdForTag(text));
+        Assert.That(databaseUses, Is.EqualTo(1));
     }
 
     [TestCase(null)]
@@ -61,17 +99,7 @@ public class ItemDetailsTagLookupTests
     public void MissingTagReturnsZero(string tag)
     {
         Assert.That(details.GetItemIdForTag(tag), Is.Zero);
-        AssertNoLookup();
-    }
-
-    [Test]
-    public void AsciiTagIsResolvedByTheItemsService()
-    {
-        details.TagLookup["OTHER"] = 1;
-        api.Search = () => Task.FromResult(42);
-
-        Assert.That(details.GetItemIdForTag("HYPERION"), Is.EqualTo(42));
-        Assert.That(api.Calls, Is.EqualTo(new[] { "ItemsSearchTermIdGetAsync HYPERION" }));
+        Assert.That(api.Calls, Is.Empty);
         Assert.That(databaseUses, Is.Zero);
     }
 
@@ -85,9 +113,9 @@ public class ItemDetailsTagLookupTests
         Assert.That(databaseUses, Is.EqualTo(1));
     }
 
-    private void AssertNoLookup()
+    private void AssertOnlyServiceAsked(string text)
     {
-        Assert.That(api.Calls, Is.Empty);
+        Assert.That(api.Calls, Is.EqualTo(new[] { "ItemsSearchTermIdGetAsync " + text }));
         Assert.That(databaseUses, Is.Zero);
     }
 
