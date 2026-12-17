@@ -5,7 +5,6 @@ using System.Linq;
 using dev;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Coflnet.Sky.Core
@@ -114,9 +113,6 @@ namespace Coflnet.Sky.Core
         {
             if (string.IsNullOrEmpty(tag))
                 return 0;
-            // item tags are always ASCII, MySQL rejects comparing the latin1 column with other characters
-            if (!Ascii.IsValid(tag))
-                return forceGet ? throw new CoflnetException("item_not_found", $"could not find the item with the tag `{tag}`") : 0;
             if (TagLookup == null || TagLookup.Count == 0)
                 LoadLookup().GetAwaiter().GetResult();
             if (tag.StartsWith("RUNE_") && TagLookup.ContainsKey("UNIQUE_" + tag))
@@ -138,7 +134,8 @@ namespace Coflnet.Sky.Core
                     TagLookup[tag] = id;
                 return id;
             }
-            catch (Exception e)
+            // for other texts the query below can only fail, the caller gets the not found or service error instead
+            catch (Exception e) when (IsComparableToTagColumn(tag))
             {
                 // fall back to the db
                 Logger.Instance.Error(e, "loading itemid from service for " + tag);
@@ -149,6 +146,11 @@ namespace Coflnet.Sky.Core
                 return id;
             }
         }
+
+        /// <summary>
+        /// The tag column is latin1, MySQL rejects comparing it with characters outside of that ("Illegal mix of collations")
+        /// </summary>
+        private static bool IsComparableToTagColumn(string tag) => tag.All(c => c <= '\u00FF');
 
         public IEnumerable<string> AllItemNames()
         {
