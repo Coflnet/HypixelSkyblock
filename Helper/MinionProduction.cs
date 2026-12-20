@@ -82,7 +82,7 @@ public static class MinionProduction
             {
                 Add("CHILI_PEPPER", 1d / 136);
                 Add("INFERNO_VERTEX", 1d / 5950);
-                Add("INFERNO_APEX", 1d / 1309091);
+                Add("INFERNO_APEX", (tier >= 10 ? 2d : 1d) / 1309091);
                 Add("REAPER_PEPPER", 1d / 458182);
                 Add("GABAGOOL_THE_FISH", 1d / 3927273);
             }

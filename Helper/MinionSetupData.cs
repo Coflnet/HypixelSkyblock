@@ -40,6 +40,8 @@ public record MinionUpgradeEffect(string Tag, string Name, double SpeedBoost = 0
         "COMPACTOR" => name is "Coal Minion" or "Copper Minion" or "Iron Minion" or "Gold Minion" or "Diamond Minion"
             or "Emerald Minion" or "Redstone Minion" or "Lapis Minion" or "Melon Minion" or "Mushroom Minion" or "Slime Minion"
             or "Glowstone Minion" or "Quartz Minion" or "Snow Minion" or "Ice Minion" or "Clay Minion",
+        "AUTO_SMELTER" => name is "Iron Minion" or "Gold Minion" or "Cactus Minion" or "Sand Minion" or "Cobblestone Minion"
+            or "Clay Minion" or "Oak Minion" or "Spruce Minion" or "Birch Minion" or "Jungle Minion" or "Acacia Minion" or "Dark Oak Minion",
         "ENCHANTED_EGG" => name == "Chicken Minion",
         "ENCHANTED_SHEARS" => name == "Sheep Minion",
         "FLINT_SHOVEL" => name == "Gravel Minion",

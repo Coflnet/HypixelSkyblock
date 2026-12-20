@@ -41,6 +41,14 @@ public class MinionProductionTests
         Assert.That(MinionProduction.ExtraOutputs, Does.Contain(product));
     }
 
+    [TestCase("AUTO_SMELTER", "Iron Minion", true)]
+    [TestCase("AUTO_SMELTER", "Diamond Minion", false)]
+    [TestCase("DWARVEN_COMPACTOR", "Diamond Minion", true)]
+    public void UpgradeEligibilityReflectsSmeltingSupport(string upgrade, string minion, bool applies)
+    {
+        Assert.That(MinionSetupData.Upgrade(upgrade).Applies(minion, "Mining"), Is.EqualTo(applies));
+    }
+
     [Test]
     public void VoidlingBonusOnlyAppliesToFullEngine()
     {
@@ -51,17 +59,19 @@ public class MinionProductionTests
         Assert.That(full["OBSIDIAN"], Is.EqualTo(1.25));
     }
 
-    [Test]
-    public void InfernoDistillateReplacesFourFifthsAndStillRollsSpreadingOnce()
+    [TestCase(9, 1)]
+    [TestCase(10, 2)]
+    public void HypergolicInfernoDistillateAndDrops(int tier, double apexRolls)
     {
         const string fuel = "INFERNO_HYPERGOLIC_NETHER_STALK";
-        var drops = MinionProduction.PerHarvest([("CRUDE_GABAGOOL", 1)], "Inferno Minion", 9, fuel, ["DIAMOND_SPREADING"], 20, 1);
+        var drops = MinionProduction.PerHarvest([("CRUDE_GABAGOOL", 1)], "Inferno Minion", tier, fuel, ["DIAMOND_SPREADING"], 20, 1);
         Assert.That(MinionProduction.InfernoFuel("INFERNO_FUEL_BLOCK"), Is.Null);
         Assert.That(MinionProduction.InfernoFuel(fuel)?.Speed, Is.EqualTo(21));
         Assert.That(drops["CRUDE_GABAGOOL"], Is.EqualTo(0.2));
         Assert.That(drops["NETHER_STALK"], Is.EqualTo(4));
         Assert.That(drops["DIAMOND"], Is.EqualTo(0.1));
         Assert.That(drops["CHILI_PEPPER"], Is.EqualTo(1d / 136));
+        Assert.That(drops["INFERNO_APEX"], Is.EqualTo(apexRolls / 1309091));
     }
 
     [Test]
