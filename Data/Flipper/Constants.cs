@@ -647,6 +647,7 @@ namespace Coflnet.Sky.Core
             { "Nilbog", "NILBOG" },
             { "Nozzlenose", "NOZZLENOSE" },
             { "Osedax", "OSEDAX" },
+            { "Packrat", "PACKRAT_SKULL" },
             { "Pangolin", "PANGOLIN" },
             { "Paragon", "PARAGON" },
             { "Parakeet", "PARAKEET" },
